@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<meta name="apple-mobile-web-app-title" content="Clínica"/>
+<title>Acompanhamento Clínica</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f5f5f3;color:#1a1a18;min-height:100vh;}
+input,select,textarea{font-family:inherit;font-size:14px;padding:9px 12px;border-radius:10px;outline:none;width:100%;}
+input:focus,select:focus{border-color:#378ADD!important;box-shadow:0 0 0 3px rgba(55,138,221,0.15);}
+button{font-family:inherit;font-size:13px;padding:7px 14px;border-radius:8px;border:0.5px solid #d0cfc6;background:#fff;color:#1a1a18;cursor:pointer;transition:background 0.15s,transform 0.1s;}
+button:hover{background:#f1f0e8;}
+button:active{transform:scale(0.98);}
+.card{background:#fff;border:0.5px solid #e0dfd7;border-radius:16px;padding:16px;}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:500;}
+.spin{animation:spin 1s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg)}}
+::-webkit-scrollbar{width:4px;height:4px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:#d0cfc6;border-radius:2px;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js"></script>
+<script type="text/babel">
+const{useState,useEffect,useCallback}=React;
+
+const GAS_URL="https://script.google.com/macros/s/AKfycbwKyvzEO8Im9wjU63gvXdxQHbELJn6BFjfUz3Giei1xcNKpMi9Ky0jqDORfPuYcYIM5/exec";
+async function apiGet(){const r=await fetch(`${GAS_URL}?action=getAll`);const d=await r.json();return d.patients||[];}
+async function apiSave(p){await fetch(GAS_URL,{method:"POST",body:JSON.stringify({action:"save",patient:p})});}
+async function apiDelete(id){await fetch(GAS_URL,{method:"POST",body:JSON.stringify({action:"delete",patient:{id}})});}
+
+const ROWS=[
+  {key:"med", label:"Consulta médica",    icon:"ti-stethoscope",  color:"#185FA5",bg:"#E6F1FB",text:"#0C447C",losable:false},
+  {key:"cal", label:"Calorimetria",        icon:"ti-flame",        color:"#854F0B",bg:"#FAEEDA",text:"#633806",losable:false},
+  {key:"nut", label:"Nutricionista",       icon:"ti-salad",        color:"#3B6D11",bg:"#EAF3DE",text:"#27500A",losable:true, reagendable:true},
+  {key:"bio", label:"Bioimpedância",       icon:"ti-chart-bar",    color:"#534AB7",bg:"#EEEDFE",text:"#3C3489",losable:true, alertEnf:true},
+  {key:"bod", label:"BodyD 360°",          icon:"ti-user-scan",    color:"#993556",bg:"#FBEAF0",text:"#72243E",losable:false},
+  {key:"inj", label:"Injetável",           icon:"ti-needle",       color:"#993C1D",bg:"#FAECE7",text:"#712B13",losable:false},
+  {key:"fol", label:"Follow-up injetável", icon:"ti-device-mobile",color:"#5F5E5A",bg:"#F1EFE8",text:"#444441",losable:false},
+  {key:"mic", label:"Microbioma",          icon:"ti-microscope",   color:"#0F6E56",bg:"#E1F5EE",text:"#085041",losable:false},
+  {key:"end", label:"Alerta fim programa", icon:"ti-bell",         color:"#A32D2D",bg:"#FCEBEB",text:"#791F1F",losable:false},
+];
+const ST={
+  done:        {bg:"#EAF3DE",border:"#3B6D11",text:"#27500A",label:"Concluído",        icon:"ti-check"},
+  late:        {bg:"#FCEBEB",border:"#E24B4A",text:"#A32D2D",label:"Atrasado",         icon:"ti-alert-circle"},
+  missed:      {bg:"#FAEEDA",border:"#EF9F27",text:"#854F0B",label:"Faltou",           icon:"ti-clock-x"},
+  lost:        {bg:"#F1EFE8",border:"#B4B2A9",text:"#5F5E5A",label:"Perdido",          icon:"ti-x"},
+  upcoming:    {bg:"#E6F1FB",border:"#378ADD",text:"#185FA5",label:"Agendado",         icon:"ti-calendar"},
+  rescheduled: {bg:"#EEEDFE",border:"#7F77DD",text:"#3C3489",label:"Reagendado",       icon:"ti-calendar-event"},
+  alert_enf:   {bg:"#FBEAF0",border:"#D4537E",text:"#72243E",label:"Alerta enfermeira",icon:"ti-bell-ringing"},
+  alert_sec:   {bg:"#FAEEDA",border:"#BA7517",text:"#633806",label:"Secretaria agendar",icon:"ti-phone-call"},
+};
+const AVBG=["#E6F1FB","#EEEDFE","#E1F5EE","#FBEAF0","#FAEEDA","#EAF3DE"];
+const AVTX=["#0C447C","#3C3489","#085041","#72243E","#633806","#27500A"];
+const BLANK={name:"",cpf:"",startDate:"",durationMonths:3,medInterval:30,hasMicrobioma:false,injCount:0};
+
+function addDays(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x;}
+function fmt(d){return new Date(d).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});}
+function fmtFull(d){return new Date(d).toLocaleDateString("pt-BR");}
+function fmtCPF(v){return v.replace(/\D/g,"").slice(0,11).replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d{1,2})$/,"$1-$2");}
+function initials(n){return n.split(" ").filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();}
+
+function buildCells(p){
+  const start=new Date(p.startDate),end=addDays(start,p.durationMonths*30);
+  const cells={};ROWS.forEach(r=>{cells[r.key]=[];});
+  const med=parseInt(p.medInterval);
+  let md=addDays(start,p.hasMicrobioma?45:30),mi=1;
+  while(md<=end){cells.med.push({id:`med_${mi}`,date:new Date(md),idx:mi});cells.cal.push({id:`cal_${mi}`,date:new Date(md),idx:mi});md=addDays(md,med);mi++;}
+  ["nut","bio"].forEach(k=>{let d=addDays(start,15),i=1;while(d<=end){cells[k].push({id:`${k}_${i}`,date:new Date(d),idx:i});d=addDays(d,15);i++;}});
+  let bd=addDays(start,30),bi=1;while(bd<=end){cells.bod.push({id:`bod_${bi}`,date:new Date(bd),idx:bi});bd=addDays(bd,30);bi++;}
+  if(p.injCount>0){for(let i=1;i<=p.injCount;i++){const d=addDays(start,i*7);cells.inj.push({id:`inj_${i}`,date:new Date(d),idx:i});cells.fol.push({id:`fol_${i}`,date:addDays(d,1),idx:i});}}
+  if(p.hasMicrobioma)cells.mic.push({id:"mic_1",date:addDays(start,30),idx:1});
+  cells.end.push({id:"end_1",date:addDays(end,-14),idx:1});
+  return cells;
+}
+function cellStatus(cell,ev,row){
+  if(ev?.done)return"done";
+  if(ev?.reagendDate)return"rescheduled";
+  if(ev?.missed){if(row.alertEnf)return"alert_enf";if(row.reagendable)return"alert_sec";return row.losable?"lost":"missed";}
+  const t=new Date();t.setHours(0,0,0,0);const d=new Date(cell.date);d.setHours(0,0,0,0);
+  return d<t?"late":"upcoming";
+}
+function patientSummary(p){
+  const cells=buildCells(p),c={};
+  ROWS.forEach(r=>cells[r.key].forEach(cell=>{const s=cellStatus(cell,p.events?.[cell.id]||{},r);c[s]=(c[s]||0)+1;}));
+  return c;
+}
+
+function App(){
+  const[patients,setPatients]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[saving,setSaving]=useState(false);
+  const[view,setView]=useState("list");
+  const[selId,setSelId]=useState(null);
+  const[form,setForm]=useState(BLANK);
+  const[editId,setEditId]=useState(null);
+  const[search,setSearch]=useState("");
+  const[tip,setTip]=useState(null);
+
+  useEffect(()=>{apiGet().then(pts=>{setPatients(pts);setLoading(false);}).catch(()=>setLoading(false));},[]);
+
+  function setPats(pts){setPatients(pts);}
+  async function saveRemote(pt){setSaving(true);await apiSave(pt);setSaving(false);}
+  async function deleteRemote(id){setSaving(true);await apiDelete(id);setSaving(false);}
+
+  function openForm(p=null){
+    setEditId(p?p.id:null);
+    setForm(p?{name:p.name,cpf:p.cpf,startDate:p.startDate,durationMonths:p.durationMonths,medInterval:p.medInterval,hasMicrobioma:p.hasMicrobioma,injCount:p.injCount}:{...BLANK,startDate:new Date().toISOString().slice(0,10)});
+    setView("form");
+  }
+  async function submitForm(){
+    if(!form.name||!form.cpf||!form.startDate)return alert("Preencha nome, CPF e data de início.");
+    const id=editId||Date.now().toString();
+    const prev=patients.find(p=>p.id===editId);
+    const pt={...form,id,events:prev?.events||{}};
+    const nl=editId?patients.map(p=>p.id===editId?pt:p):[...patients,pt];
+    setPats(nl);await saveRemote(pt);setView(editId?"detail":"list");
+  }
+  async function delPat(id){
+    if(!confirm("Remover paciente?"))return;
+    setPats(patients.filter(p=>p.id!==id));await deleteRemote(id);setView("list");
+  }
+  async function updateEv(pid,evId,changes){
+    const nl=patients.map(p=>{if(p.id!==pid)return p;return{...p,events:{...p.events,[evId]:{...(p.events?.[evId]||{}),...changes}}};});
+    setPats(nl);const updated=nl.find(p=>p.id===pid);await saveRemote(updated);
+  }
+
+  const selPat=patients.find(p=>p.id===selId);
+  const filtered=patients.filter(p=>{const q=search.toLowerCase();return p.name.toLowerCase().includes(q)||p.cpf.includes(q);});
+
+  // FORM
+  if(view==="form")return(
+    <div style={{padding:16,maxWidth:480,margin:"0 auto"}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:20}}>
+        <button onClick={()=>setView(editId?"detail":"list")}><i className="ti ti-arrow-left"></i></button>
+        <h2 style={{fontSize:18,fontWeight:600}}>{editId?"Editar paciente":"Novo paciente"}</h2>
+      </div>
+      <div className="card" style={{display:"flex",flexDirection:"column",gap:14}}>
+        {[["Nome completo","text","name",form.name,v=>setForm(f=>({...f,name:v})),"ti-user","#E6F1FB","#85B7EB","#042C53"],
+          ["CPF","text","cpf",form.cpf,v=>setForm(f=>({...f,cpf:fmtCPF(v)})),"ti-id","#E6F1FB","#85B7EB","#042C53"],
+          ["Data de início","date","sd",form.startDate,v=>setForm(f=>({...f,startDate:v})),"ti-calendar","#E6F1FB","#85B7EB","#042C53"]
+        ].map(([lbl,type,,val,fn,icon,bg,bdr,col])=>(
+          <div key={lbl}>
+            <label style={{fontSize:12,color:"#0C447C",display:"block",marginBottom:4,fontWeight:600}}>
+              <i className={`ti ${icon}`} style={{marginRight:5}}></i>{lbl}
+            </label>
+            <input type={type} value={val} onChange={e=>fn(e.target.value)} style={{background:bg,border:`1.5px solid ${bdr}`,color:col}}/>
+          </div>
+        ))}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          {[["Duração","durationMonths","#EEEDFE","#AFA9EC","#3C3489",[2,3,4,5,6].map(m=>({v:m,l:`${m} meses`})),"ti-calendar-month"],
+            ["Intervalo médica","medInterval","#E1F5EE","#5DCAA5","#085041",[{v:30,l:"30 dias"},{v:45,l:"45 dias"},{v:60,l:"60 dias"}],"ti-stethoscope"],
+            ["Injetáveis","injCount","#FAECE7","#F0997B","#712B13",[{v:0,l:"Nenhum"},{v:4,l:"4 sem."},{v:8,l:"8 sem."},{v:12,l:"12 sem."}],"ti-needle"]
+          ].map(([lbl,field,bg,bdr,txt,opts,icon])=>(
+            <div key={field}>
+              <label style={{fontSize:12,color:txt,display:"block",marginBottom:4,fontWeight:600}}>
+                <i className={`ti ${icon}`} style={{marginRight:5}}></i>{lbl}
+              </label>
+              <select value={form[field]} onChange={e=>setForm(f=>({...f,[field]:parseInt(e.target.value)}))} style={{background:bg,border:`1.5px solid ${bdr}`,color:txt}}>
+                {opts.map(o=><option key={o.v} value={o.v}>{o.l}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+        <label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer",padding:"10px 12px",background:"#E1F5EE",borderRadius:10,border:"0.5px solid #5DCAA5"}}>
+          <input type="checkbox" checked={form.hasMicrobioma} onChange={e=>setForm(f=>({...f,hasMicrobioma:e.target.checked}))} style={{width:16,height:16,accentColor:"#0F6E56"}}/>
+          <div><span style={{fontSize:13,fontWeight:600,color:"#085041",display:"block"}}>Teste de microbioma</span><span style={{fontSize:11,color:"#0F6E56"}}>1ª consulta em 45 dias</span></div>
+          <i className="ti ti-microscope" style={{marginLeft:"auto",fontSize:20,color:"#0F6E56"}}></i>
+        </label>
+        <button onClick={submitForm} style={{background:"#185FA5",color:"#E6F1FB",border:"none",padding:"12px 0",borderRadius:10,fontWeight:600,fontSize:14,display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>
+          {saving&&<i className="ti ti-loader-2 spin"></i>}
+          {editId?"Salvar alterações":"Cadastrar paciente"}
+        </button>
+      </div>
+    </div>
+  );
+
+  // DETAIL
+  if(view==="detail"&&selPat){
+    const p=patients.find(x=>x.id===selId)||selPat;
+    const cells=buildCells(p);
+    const start=new Date(p.startDate),end=addDays(start,p.durationMonths*30);
+    const today=new Date();today.setHours(0,0,0,0);
+    const daysLeft=Math.ceil((end-today)/86400000);
+    const progress=Math.min(100,Math.max(0,Math.round(((today-start)/(end-start))*100)));
+    const pct=d=>Math.min(100,Math.max(0,((new Date(d)-start)/(end-start))*100));
+    const sum=patientSummary(p);
+    const activeRows=ROWS.filter(r=>cells[r.key].length>0);
+    const pidx=patients.findIndex(x=>x.id===selId);
+    const allDates=[];
+    activeRows.forEach(row=>cells[row.key].forEach(cell=>{const d=new Date(cell.date);d.setHours(0,0,0,0);if(d>=start&&d<=end)allDates.push(d.getTime());}));
+    const uniqueDates=[...new Set(allDates)].sort((a,b)=>a-b);
+
+    function TooltipBox({cell,row,ev,st,onClose}){
+      const ss=ST[st];const calls=ev?.calls||[];
+      return(
+        <div style={{position:"absolute",top:32,left:"50%",transform:"translateX(-50%)",background:"#fff",border:`1.5px solid ${ss.border}`,borderRadius:12,padding:14,minWidth:220,zIndex:30,boxShadow:"0 8px 24px rgba(0,0,0,0.15)"}} onClick={e=>e.stopPropagation()}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
+            <i className={`ti ${row.icon}`} style={{fontSize:16,color:row.color}}></i>
+            <span style={{fontWeight:600,fontSize:13}}>{row.label} #{cell.idx}</span>
+            <button style={{marginLeft:"auto",border:"none",background:"none",cursor:"pointer",padding:2,fontSize:14}} onClick={onClose}><i className="ti ti-x"></i></button>
+          </div>
+          <p style={{margin:"0 0 6px",fontSize:12,color:"#666"}}><i className="ti ti-calendar" style={{marginRight:4}}></i>{fmtFull(cell.date)}</p>
+          <span style={{display:"inline-flex",alignItems:"center",gap:4,background:ss.bg,color:ss.text,border:`0.5px solid ${ss.border}`,padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:600,marginBottom:10}}>
+            <i className={`ti ${ss.icon}`}></i>{ss.label}
+          </span>
+          {ev?.reagendDate&&<p style={{margin:"0 0 8px",fontSize:12,color:"#3C3489"}}><i className="ti ti-calendar-event" style={{marginRight:4}}></i>Reagendado: {fmtFull(ev.reagendDate)}</p>}
+          {ev?.note&&<p style={{margin:"0 0 8px",fontSize:12,color:"#666",fontStyle:"italic"}}><i className="ti ti-notes" style={{marginRight:4}}></i>{ev.note}</p>}
+
+          {st==="alert_enf"&&(
+            <div style={{background:"#FBEAF0",border:"1px solid #D4537E",borderRadius:10,padding:10,marginBottom:8}}>
+              <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
+                <i className="ti ti-bell-ringing" style={{color:"#D4537E",fontSize:15}}></i>
+                <span style={{fontSize:12,fontWeight:600,color:"#72243E"}}>Alerta enfermeira</span>
+                <span style={{marginLeft:"auto",background:"#D4537E",color:"#fff",fontSize:12,fontWeight:600,padding:"2px 10px",borderRadius:20}}>{calls.length} chamada(s)</span>
+              </div>
+              {calls.length>0&&<div style={{maxHeight:80,overflowY:"auto",marginBottom:6}}>
+                {calls.map((c,i)=><div key={i} style={{fontSize:11,color:"#72243E",padding:"3px 6px",background:"rgba(212,83,126,0.08)",borderRadius:5,marginBottom:3,display:"flex",gap:6}}>
+                  <span style={{opacity:0.6}}>{c.date}</span><span>{c.note||"Não atendeu"}</span>
+                </div>)}
+              </div>}
+              <button style={{width:"100%",fontSize:11,padding:"6px 0",background:"#fff",border:"1px solid #D4537E",color:"#72243E",borderRadius:7,cursor:"pointer",marginBottom:4}} onClick={()=>{
+                const note=prompt("Resultado da tentativa:")||"Não atendeu";
+                const date=new Date().toLocaleDateString("pt-BR");
+                updateEv(p.id,cell.id,{calls:[...calls,{date,note}]});
+              }}><i className="ti ti-phone" style={{marginRight:4}}></i>Registrar chamada (+1)</button>
+              <button style={{width:"100%",fontSize:11,padding:"6px 0",background:"#EAF3DE",border:"0.5px solid #3B6D11",color:"#27500A",borderRadius:7}} onClick={()=>{updateEv(p.id,cell.id,{done:true,missed:false,calls:[]});onClose();}}>
+                <i className="ti ti-check" style={{marginRight:4}}></i>Paciente compareceu — concluir
+              </button>
+            </div>
+          )}
+          {st==="alert_sec"&&(
+            <div style={{background:"#FAEEDA",border:"1px solid #BA7517",borderRadius:10,padding:10,marginBottom:8}}>
+              <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
+                <i className="ti ti-phone-call" style={{color:"#BA7517",fontSize:15}}></i>
+                <span style={{fontSize:12,fontWeight:600,color:"#633806"}}>Secretaria — agendar</span>
+              </div>
+              <p style={{margin:"0 0 8px",fontSize:11,color:"#854F0B"}}>Paciente avisou que não vem. Secretaria deve reagendar.</p>
+              <button style={{width:"100%",fontSize:11,padding:"6px 0",background:"#fff",border:"1px solid #BA7517",color:"#633806",borderRadius:7,marginBottom:4}} onClick={()=>{
+                const d=prompt("Nova data (AAAA-MM-DD):");
+                if(d){updateEv(p.id,cell.id,{reagendDate:d,missed:false});onClose();}
+              }}><i className="ti ti-calendar-plus" style={{marginRight:4}}></i>Registrar novo agendamento</button>
+              <button style={{width:"100%",fontSize:11,padding:"6px 0",background:"#EAF3DE",border:"0.5px solid #3B6D11",color:"#27500A",borderRadius:7}} onClick={()=>{updateEv(p.id,cell.id,{done:true,missed:false});onClose();}}>
+                <i className="ti ti-check" style={{marginRight:4}}></i>Paciente compareceu — concluir
+              </button>
+            </div>
+          )}
+          <div style={{display:"flex",flexDirection:"column",gap:5}}>
+            {!ev?.done&&st!=="alert_enf"&&st!=="alert_sec"&&<button style={{fontSize:12,padding:"6px 0",background:"#EAF3DE",border:"0.5px solid #3B6D11",color:"#27500A",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{done:true,missed:false});onClose();}}><i className="ti ti-check" style={{marginRight:4}}></i>Marcar concluído</button>}
+            {!ev?.done&&!ev?.missed&&row.key==="med"&&<button style={{fontSize:12,padding:"6px 0",background:"#E6F1FB",border:"0.5px solid #185FA5",color:"#0C447C",borderRadius:8}} onClick={()=>{const d=prompt("Nova data (AAAA-MM-DD):");if(d){updateEv(p.id,cell.id,{missed:true,reagendDate:d});onClose();}}}><i className="ti ti-calendar-event" style={{marginRight:4}}></i>Faltou — reagendar</button>}
+            {!ev?.done&&!ev?.missed&&!ev?.reagendDate&&row.reagendable&&<button style={{fontSize:12,padding:"6px 0",background:"#FAEEDA",border:"0.5px solid #BA7517",color:"#633806",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{missed:true});onClose();}}><i className="ti ti-phone-call" style={{marginRight:4}}></i>Avisou — alerta secretaria</button>}
+            {!ev?.done&&!ev?.missed&&row.alertEnf&&<button style={{fontSize:12,padding:"6px 0",background:"#FBEAF0",border:"0.5px solid #D4537E",color:"#72243E",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{missed:true,calls:[]});onClose();}}><i className="ti ti-bell-ringing" style={{marginRight:4}}></i>Faltou — alerta enfermeira</button>}
+            {!ev?.done&&!ev?.missed&&!row.reagendable&&!row.alertEnf&&row.key!=="med"&&row.key!=="end"&&<button style={{fontSize:12,padding:"6px 0",background:"#FAEEDA",border:"0.5px solid #EF9F27",color:"#633806",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{missed:true});onClose();}}><i className="ti ti-clock-x" style={{marginRight:4}}></i>Marcar falta</button>}
+            {ev?.done&&<button style={{fontSize:12,padding:"6px 0",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{done:false});onClose();}}><i className="ti ti-arrow-back-up" style={{marginRight:4}}></i>Desfazer</button>}
+            {(st==="alert_enf"||st==="alert_sec")&&<button style={{fontSize:12,padding:"6px 0",borderRadius:8,color:"#A32D2D"}} onClick={()=>{updateEv(p.id,cell.id,{missed:false,calls:[],reagendDate:null});onClose();}}><i className="ti ti-arrow-back-up" style={{marginRight:4}}></i>Desfazer alerta</button>}
+            <button style={{fontSize:12,padding:"6px 0",borderRadius:8}} onClick={()=>{const n=prompt("Observação:",ev?.note||"");if(n!==null)updateEv(p.id,cell.id,{note:n});}}><i className="ti ti-notes" style={{marginRight:4}}></i>Observação</button>
+          </div>
+        </div>
+      );
+    }
+
+    return(
+      <div style={{padding:16,maxWidth:960,margin:"0 auto"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16,flexWrap:"wrap"}}>
+          <button onClick={()=>setView("list")}><i className="ti ti-arrow-left"></i></button>
+          <div style={{width:44,height:44,borderRadius:22,background:AVBG[pidx%AVBG.length],display:"flex",alignItems:"center",justifyContent:"center",fontWeight:600,fontSize:15,color:AVTX[pidx%AVTX.length],flexShrink:0}}>{initials(p.name)}</div>
+          <div style={{flex:1,minWidth:0}}>
+            <p style={{fontWeight:600,fontSize:17,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.name}</p>
+            <p style={{fontSize:12,color:"#666"}}>CPF: {p.cpf} · {p.durationMonths} meses · {fmt(start)} → {fmt(end)}</p>
+          </div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {daysLeft>0&&daysLeft<=30&&<span className="chip" style={{background:"#FCEBEB",color:"#A32D2D",border:"0.5px solid #F09595"}}><i className="ti ti-bell"></i>{daysLeft}d restantes</span>}
+            {saving&&<span style={{fontSize:12,color:"#185FA5",display:"flex",alignItems:"center",gap:4}}><i className="ti ti-loader-2 spin"></i>Salvando...</span>}
+            <button onClick={()=>openForm(p)}><i className="ti ti-edit" style={{marginRight:4}}></i>Editar</button>
+          </div>
+        </div>
+
+        <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+          {[["late","Atrasados"],["missed","Faltas"],["alert_enf","Enfermeira"],["alert_sec","Secretaria"],["done","Concluídos"],["upcoming","Agendados"]].map(([k,lbl])=>(
+            sum[k]>0&&<div key={k} className="chip" style={{background:ST[k].bg,border:`0.5px solid ${ST[k].border}`,color:ST[k].text,padding:"8px 14px",borderRadius:12}}>
+              <i className={`ti ${ST[k].icon}`} style={{fontSize:15}}></i><span style={{fontWeight:600}}>{sum[k]} {lbl}</span>
+            </div>
+          ))}
+          <div className="chip" style={{background:"#f1f0e8",border:"0.5px solid #d0cfc6",color:"#5F5E5A",padding:"8px 14px",borderRadius:12,marginLeft:"auto"}}>{progress}% concluído</div>
+        </div>
+
+        <div style={{display:"flex",gap:10,marginBottom:10,flexWrap:"wrap"}}>
+          {Object.entries(ST).map(([k,v])=>(
+            <span key={k} style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:"#666"}}>
+              <span style={{width:12,height:12,borderRadius:3,background:v.bg,border:`1.5px solid ${v.border}`,display:"inline-block"}}></span>{v.label}
+            </span>
+          ))}
+          <span style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:"#666"}}>
+            <span style={{width:2,height:12,background:"#E24B4A",display:"inline-block",borderRadius:1}}></span>Hoje
+          </span>
+        </div>
+
+        <div style={{background:"#fff",border:"0.5px solid #e0dfd7",borderRadius:14,overflowX:"auto"}}>
+          {/* Header datas */}
+          <div style={{display:"flex",borderBottom:"0.5px solid #e0dfd7",minWidth:600}}>
+            <div style={{width:156,minWidth:156,padding:"8px 12px",fontSize:11,fontWeight:600,color:"#666",borderRight:"0.5px solid #e0dfd7",background:"#f5f5f3",borderRadius:"14px 0 0 0"}}>Serviço</div>
+            <div style={{flex:1,position:"relative",height:38,background:"#f5f5f3",borderRadius:"0 14px 0 0",overflow:"hidden"}}>
+              {uniqueDates.map((ts,i)=>{
+                const lp=pct(new Date(ts));
+                return<div key={i} style={{position:"absolute",left:`${lp}%`,top:0,bottom:0,display:"flex",flexDirection:"column",alignItems:"center",transform:"translateX(-50%)",zIndex:2}}>
+                  <div style={{width:"0.5px",height:6,background:"#b4b2a9",marginTop:2}}/>
+                  <span style={{fontSize:9,color:"#888",whiteSpace:"nowrap",marginTop:2,lineHeight:1}}>{fmt(new Date(ts))}</span>
+                </div>;
+              })}
+              {today>=start&&today<=end&&<div style={{position:"absolute",left:`${pct(today)}%`,top:0,bottom:0,width:2,background:"#E24B4A",zIndex:4}}/>}
+            </div>
+          </div>
+
+          {activeRows.map((row,ri)=>(
+            <div key={row.key} style={{display:"flex",borderBottom:ri<activeRows.length-1?"0.5px solid #e0dfd7":"none",minHeight:44,minWidth:600}}>
+              <div style={{width:156,minWidth:156,padding:"0 10px",borderRight:"0.5px solid #e0dfd7",display:"flex",alignItems:"center",gap:7,background:"#f5f5f3"}}>
+                <span style={{width:6,height:24,borderRadius:3,background:row.color,flexShrink:0}}></span>
+                <i className={`ti ${row.icon}`} style={{fontSize:14,color:row.color,flexShrink:0}}></i>
+                <span style={{fontSize:11,fontWeight:600,color:"#1a1a18",lineHeight:1.2}}>{row.label}</span>
+              </div>
+              <div style={{flex:1,position:"relative",display:"flex",alignItems:"center",background:ri%2===0?"#fff":"#fafaf8"}}>
+                {Array.from({length:p.durationMonths}).map((_,i)=>(
+                  <div key={i} style={{position:"absolute",left:`${(i/p.durationMonths)*100}%`,top:0,bottom:0,width:"0.5px",background:"#e0dfd7"}}/>
+                ))}
+                {today>=start&&today<=end&&<div style={{position:"absolute",left:`${pct(today)}%`,top:0,bottom:0,width:2,background:"#E24B4A",zIndex:4}}/>}
+                {cells[row.key].map(cell=>{
+                  const ev=p.events?.[cell.id]||{};
+                  const st=cellStatus(cell,ev,row);
+                  const ss=ST[st];
+                  const lp=pct(cell.date);
+                  const isOpen=tip===cell.id;
+                  const isOpenR=tip===cell.id+"_r";
+                  const hasReagend=ev.reagendDate&&!ev.done;
+                  const calls=ev.calls||[];
+                  return(
+                    <div key={cell.id}>
+                      <div style={{position:"absolute",left:`calc(${lp}% - 13px)`,zIndex:isOpen?20:3}}>
+                        <div onClick={()=>setTip(isOpen?null:cell.id)} style={{width:26,height:26,borderRadius:8,background:ss.bg,border:`2px solid ${ss.border}`,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",boxShadow:isOpen?`0 0 0 3px ${ss.border}55`:undefined,position:"relative"}}>
+                          <span style={{fontSize:10,fontWeight:600,color:ss.text}}>{cell.idx}</span>
+                          {st==="alert_enf"&&calls.length>0&&<span style={{position:"absolute",top:-7,right:-7,background:"#D4537E",color:"#fff",fontSize:9,fontWeight:600,padding:"1px 4px",borderRadius:10,lineHeight:1.4}}>{calls.length}</span>}
+                          {st==="alert_sec"&&<span style={{position:"absolute",top:-7,right:-7,background:"#BA7517",color:"#fff",fontSize:9,fontWeight:600,padding:"1px 4px",borderRadius:10,lineHeight:1.4}}>!</span>}
+                        </div>
+                        {isOpen&&<TooltipBox cell={cell} row={row} ev={ev} st={st} onClose={()=>setTip(null)}/>}
+                      </div>
+                      {hasReagend&&(()=>{
+                        const rss=ST.rescheduled;
+                        const rp=pct(new Date(ev.reagendDate));
+                        return(
+                          <div style={{position:"absolute",left:`calc(${rp}% - 13px)`,zIndex:isOpenR?20:3}}>
+                            <div onClick={()=>setTip(isOpenR?null:cell.id+"_r")} style={{width:26,height:26,borderRadius:8,background:rss.bg,border:`2px dashed ${rss.border}`,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",boxShadow:isOpenR?`0 0 0 3px ${rss.border}55`:undefined}}>
+                              <i className="ti ti-calendar-event" style={{fontSize:11,color:rss.text}}></i>
+                            </div>
+                            {isOpenR&&(
+                              <div style={{position:"absolute",top:32,left:"50%",transform:"translateX(-50%)",background:"#fff",border:`1.5px solid ${rss.border}`,borderRadius:12,padding:14,minWidth:200,zIndex:30,boxShadow:"0 8px 24px rgba(0,0,0,0.12)"}} onClick={e=>e.stopPropagation()}>
+                                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+                                  <i className={`ti ${row.icon}`} style={{fontSize:16,color:row.color}}></i>
+                                  <span style={{fontWeight:600,fontSize:13}}>{row.label} #{cell.idx} — reagendado</span>
+                                  <button style={{marginLeft:"auto",border:"none",background:"none",cursor:"pointer"}} onClick={()=>setTip(null)}><i className="ti ti-x"></i></button>
+                                </div>
+                                <p style={{margin:"0 0 10px",fontSize:12,color:"#3C3489"}}><i className="ti ti-calendar-event" style={{marginRight:4}}></i>{fmtFull(ev.reagendDate)}</p>
+                                <div style={{display:"flex",flexDirection:"column",gap:5}}>
+                                  <button style={{fontSize:12,padding:"6px 0",background:"#EAF3DE",border:"0.5px solid #3B6D11",color:"#27500A",borderRadius:8}} onClick={()=>{updateEv(p.id,cell.id,{done:true});setTip(null);}}>
+                                    <i className="ti ti-check" style={{marginRight:4}}></i>Marcar concluído
+                                  </button>
+                                  <button style={{fontSize:12,padding:"6px 0",background:"#EEEDFE",border:"0.5px solid #7F77DD",color:"#3C3489",borderRadius:8}} onClick={()=>{const d=prompt("Nova data (AAAA-MM-DD):",ev.reagendDate||"");if(d){updateEv(p.id,cell.id,{reagendDate:d});setTip(null);}}}>
+                                    <i className="ti ti-edit" style={{marginRight:4}}></i>Alterar data
+                                  </button>
+                                  <button style={{fontSize:12,padding:"6px 0",borderRadius:8,color:"#A32D2D"}} onClick={()=>{updateEv(p.id,cell.id,{reagendDate:null});setTip(null);}}>
+                                    <i className="ti ti-x" style={{marginRight:4}}></i>Cancelar
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div style={{marginTop:10}}>
+          <div style={{height:6,background:"#e0dfd7",borderRadius:6,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${progress}%`,background:"#185FA5",borderRadius:6}}/>
+          </div>
+          <p style={{margin:"4px 0 0",fontSize:11,color:"#888",textAlign:"right"}}>{progress}% concluído</p>
+        </div>
+      </div>
+    );
+  }
+
+  // LIST
+  if(loading)return(
+    <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"80px 20px",gap:16}}>
+      <i className="ti ti-loader-2 spin" style={{fontSize:36,color:"#185FA5"}}></i>
+      <p style={{fontSize:14,color:"#666"}}>Carregando pacientes...</p>
+    </div>
+  );
+
+  return(
+    <div style={{padding:16,maxWidth:700,margin:"0 auto"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
+        <div>
+          <h1 style={{fontSize:22,fontWeight:700}}>Acompanhamento</h1>
+          <p style={{fontSize:13,color:"#666"}}>{patients.length} paciente(s)</p>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          {saving&&<span style={{fontSize:12,color:"#185FA5",display:"flex",alignItems:"center",gap:4}}><i className="ti ti-loader-2 spin"></i>Salvando...</span>}
+          <button onClick={()=>openForm()} style={{background:"#185FA5",color:"#E6F1FB",border:"none",padding:"10px 18px",borderRadius:10,fontWeight:600,fontSize:14,display:"flex",alignItems:"center",gap:6}}>
+            <i className="ti ti-plus"></i>Novo paciente
+          </button>
+        </div>
+      </div>
+      <input placeholder="Buscar por nome ou CPF..." value={search} onChange={e=>setSearch(e.target.value)} style={{marginBottom:16,border:"1.5px solid #d0cfc6",background:"#fff"}}/>
+      {filtered.length===0&&(
+        <div style={{textAlign:"center",padding:"60px 20px",color:"#888"}}>
+          <i className="ti ti-building-hospital" style={{fontSize:48,display:"block",marginBottom:12,opacity:0.3}}></i>
+          <p style={{marginBottom:12,fontSize:15}}>{patients.length===0?"Nenhum paciente cadastrado ainda.":"Nenhum resultado."}</p>
+          {patients.length===0&&<button onClick={()=>openForm()} style={{background:"#185FA5",color:"#E6F1FB",border:"none",padding:"10px 20px",borderRadius:10,fontWeight:600}}>Cadastrar primeiro paciente</button>}
+        </div>
+      )}
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        {filtered.map((p,idx)=>{
+          const start=new Date(p.startDate),end=addDays(start,p.durationMonths*30);
+          const today=new Date();today.setHours(0,0,0,0);
+          const daysLeft=Math.ceil((end-today)/86400000);
+          const progress=Math.min(100,Math.max(0,Math.round(((today-start)/(end-start))*100)));
+          const sum=patientSummary(p);
+          const cells=buildCells(p);
+          const pct=d=>Math.min(100,Math.max(0,((new Date(d)-start)/(end-start))*100));
+          const previewRows=ROWS.filter(r=>cells[r.key].length>0);
+          const hasAlerts=(sum.alert_enf||0)+(sum.alert_sec||0)>0;
+          return(
+            <div key={p.id} className="card" style={{cursor:"pointer",border:`0.5px solid ${hasAlerts?"#D4537E":"#e0dfd7"}`}}
+              onClick={()=>{setSelId(p.id);setView("detail");}}>
+              <div style={{display:"flex",gap:12,marginBottom:12,alignItems:"flex-start"}}>
+                <div style={{width:44,height:44,borderRadius:22,background:AVBG[idx%AVBG.length],display:"flex",alignItems:"center",justifyContent:"center",fontWeight:600,fontSize:15,color:AVTX[idx%AVTX.length],flexShrink:0}}>{initials(p.name)}</div>
+                <div style={{flex:1,minWidth:0}}>
+                  <p style={{fontWeight:600,fontSize:15,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.name}</p>
+                  <p style={{fontSize:12,color:"#666"}}>{p.cpf} · {p.durationMonths} meses · {fmt(start)}</p>
+                </div>
+                <div style={{display:"flex",gap:5,flexWrap:"wrap",justifyContent:"flex-end"}}>
+                  {(sum.alert_enf||0)>0&&<span className="chip" style={{background:"#FBEAF0",color:"#72243E",border:"0.5px solid #D4537E"}}><i className="ti ti-bell-ringing"></i>Enfermeira ligar</span>}
+                  {(sum.alert_sec||0)>0&&<span className="chip" style={{background:"#FAEEDA",color:"#633806",border:"0.5px solid #BA7517"}}><i className="ti ti-phone-call"></i>Secretaria agendar</span>}
+                  {sum.late>0&&<span className="chip" style={{background:"#FCEBEB",color:"#A32D2D",border:"0.5px solid #F09595"}}>{sum.late} atrasado(s)</span>}
+                  {daysLeft>0&&daysLeft<=21&&<span className="chip" style={{background:"#FCEBEB",color:"#A32D2D",border:"0.5px solid #F09595"}}><i className="ti ti-bell"></i>{daysLeft}d</span>}
+                </div>
+              </div>
+              <div style={{borderRadius:10,overflow:"hidden",border:"0.5px solid #e0dfd7",marginBottom:10}}>
+                {previewRows.map((row,ri)=>(
+                  <div key={row.key} style={{display:"flex",height:22,borderBottom:ri<previewRows.length-1?"0.5px solid #e0dfd7":"none"}}>
+                    <div style={{width:22,minWidth:22,display:"flex",alignItems:"center",justifyContent:"center",background:"#f5f5f3",borderRight:"0.5px solid #e0dfd7"}}>
+                      <span style={{width:4,height:16,borderRadius:2,background:row.color}}></span>
+                    </div>
+                    <div style={{flex:1,position:"relative",background:ri%2===0?"#fff":"#fafaf8"}}>
+                      {today>=start&&today<=end&&<div style={{position:"absolute",left:`${pct(today)}%`,top:0,bottom:0,width:1.5,background:"#E24B4A",zIndex:3}}/>}
+                      {cells[row.key].map(cell=>{
+                        const ev=p.events?.[cell.id]||{};
+                        const st=cellStatus(cell,ev,row);
+                        const ss=ST[st];
+                        const calls=ev.calls||[];
+                        return(
+                          <div key={cell.id} style={{position:"absolute",left:`calc(${pct(cell.date)}% - 7px)`,top:3,width:14,height:14,borderRadius:4,background:ss.bg,border:`1.5px solid ${ss.border}`,zIndex:2}}>
+                            {st==="alert_enf"&&calls.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#D4537E",color:"#fff",fontSize:7,fontWeight:600,padding:"0 2px",borderRadius:6,lineHeight:1.6}}>{calls.length}</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div style={{height:4,background:"#e0dfd7",borderRadius:4,overflow:"hidden",marginBottom:10}}>
+                <div style={{height:"100%",width:`${progress}%`,background:"#185FA5",borderRadius:4}}/>
+              </div>
+              <div style={{display:"flex",gap:8,justifyContent:"space-between",alignItems:"center"}} onClick={e=>e.stopPropagation()}>
+                <span style={{fontSize:11,color:"#888"}}>{progress}% concluído</span>
+                <div style={{display:"flex",gap:6}}>
+                  <button style={{fontSize:12,padding:"5px 10px"}} onClick={()=>openForm(p)}><i className="ti ti-edit" style={{marginRight:4}}></i>Editar</button>
+                  <button style={{fontSize:12,padding:"5px 10px",color:"#A32D2D",borderColor:"#F09595"}} onClick={()=>delPat(p.id)}><i className="ti ti-trash" style={{marginRight:4}}></i>Remover</button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
